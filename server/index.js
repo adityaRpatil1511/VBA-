@@ -1,167 +1,263 @@
-const express = require('express');
-const bodyParser = require('body-parser');
-const cors = require('cors');
-const mysql = require('mysql2/promise');
-require('dotenv').config();
+const express = require("express");
+const bodyParser = require("body-parser");
+const cors = require("cors");
+const mysql = require("mysql2/promise");
+require("dotenv").config();
 
 const app = express();
 const PORT = process.env.PORT || 5001;
 
-// --- 1. CONFIGURATION & MIDDLEWARE ---
+/* ---------------- CONFIG & MIDDLEWARE ---------------- */
 app.use(cors());
 app.use(bodyParser.json());
 
 const pool = mysql.createPool({
-  host: process.env.DB_HOST || 'localhost',
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
-  database: process.env.DB_NAME || 'task_decomposer_db',
+  host: process.env.DB_HOST || "localhost",
+  user: process.env.DB_USER || "root",
+  password: process.env.DB_PASSWORD || "",
+  database: process.env.DB_NAME || "task_decomposer_db",
   waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0
+  connectionLimit: 10
 });
 
-// --- 2. CORE LOGIC FUNCTIONS ---
+/* ---------------- CORE LOGIC ---------------- */
 
-// Logic Challenge: Decomposition & Contradiction Detection
+/* ---- Helper ---- */
+const normalize = (text) => text.toLowerCase();
+
+/* ---- DECOMPOSE PROJECT ---- */
 const decomposeProject = (description, constraints) => {
-    const tasks = [];
-    const conflicts = [];
-    const warnings = [];
+  const text = normalize(description);
+  const tasks = [];
+  const conflicts = [];
+  const warnings = [];
 
-    // Contradiction Detection
-    if (description.includes("simple") && description.includes("premium")) {
-        conflicts.push({ type: "contradiction", description: "'Keep it simple' conflicts with 'look premium'", suggestion: "Clarify priorities. Focus on a clean, high-quality MVP first." });
-    }
-    if (description.includes("tight budget") && description.includes("premium")) {
-        conflicts.push({ type: "contradiction", description: "A 'tight budget' may conflict with 'premium' look.", suggestion: "Use high-quality pre-built components to manage costs." });
-    }
+  /* ---- CONTRADICTION DETECTION ---- */
+  if (text.includes("simple") && text.includes("premium")) {
+    conflicts.push({
+      type: "contradiction",
+      description: "'Keep it simple' conflicts with 'look premium'",
+      suggestion: "Use minimal UI with strong typography and spacing."
+    });
+  }
 
-    // Task Generation (Heuristics)
-    if (description.includes("e-commerce")) tasks.push({ id: "task-1", title: "Setup E-commerce Foundation", estimatedHours: 24, priority: 1, dependencies: [] });
-    if (description.includes("user auth")) tasks.push({ id: "task-2", title: "Implement User Authentication", estimatedHours: 20, priority: 1, dependencies: ["task-1"] });
-    if (description.includes("product catalog")) tasks.push({ id: "task-3", title: "Develop Product Catalog", estimatedHours: 30, priority: 2, dependencies: ["task-1"] });
-    if (description.includes("shopping cart")) tasks.push({ id: "task-4", title: "Build Shopping Cart Logic", estimatedHours: 16, priority: 2, dependencies: ["task-3"] });
-    
-    // Implicit Dependency Handled Here
-    if (description.includes("payments")) tasks.push({ id: "task-5", title: "Integrate Payment Gateway", estimatedHours: 24, priority: 1, dependencies: ["task-2", "task-4"] });
+  if (text.includes("tight budget") && text.includes("premium")) {
+    conflicts.push({
+      type: "contradiction",
+      description: "'Tight budget' conflicts with 'premium look'",
+      suggestion: "Use pre-built UI libraries instead of custom designs."
+    });
+  }
 
-    if (tasks.length === 0) warnings.push("Could not identify specific actionable tasks from the description.");
+  /* ---- TASK GENERATION (RULE BASED) ---- */
+  if (text.includes("e-commerce")) {
+    tasks.push({
+      id: "task-1",
+      title: "Setup E-commerce Foundation",
+      description: "Initialize MERN stack, repo, env configs",
+      category: "setup",
+      estimatedHours: 24,
+      priority: 1,
+      dependencies: [],
+      ambiguityFlags: []
+    });
+  }
 
-    // Feasibility Calculator
-    const estimatedTotalHours = tasks.reduce((sum, task) => sum + task.estimatedHours, 0);
-    const { teamSize, hoursPerDay, deadlineWeeks = 2 } = constraints;
-    const availableHours = teamSize * hoursPerDay * (deadlineWeeks * 5); // 5 working days
-    
-    let feasibilityScore = estimatedTotalHours > 0 ? Math.min(1.0, availableHours / estimatedTotalHours).toFixed(2) : 1.0;
-    if (feasibilityScore < 0.75) warnings.push("Timeline is aggressive for the estimated scope.");
-    
-    return { tasks, conflicts, feasibilityScore: parseFloat(feasibilityScore), warnings };
+  if (text.includes("user auth")) {
+    tasks.push({
+      id: "task-2",
+      title: "Implement User Authentication",
+      description: "Login, signup, JWT-based auth",
+      category: "backend",
+      estimatedHours: 20,
+      priority: 1,
+      dependencies: ["task-1"],
+      ambiguityFlags: []
+    });
+  }
+
+  if (text.includes("product catalog")) {
+    tasks.push({
+      id: "task-3",
+      title: "Develop Product Catalog",
+      description: "CRUD products, categories, listing APIs",
+      category: "backend",
+      estimatedHours: 30,
+      priority: 2,
+      dependencies: ["task-1"],
+      ambiguityFlags: []
+    });
+  }
+
+  if (text.includes("shopping cart")) {
+    tasks.push({
+      id: "task-4",
+      title: "Build Shopping Cart Logic",
+      description: "Add/remove items, cart persistence",
+      category: "backend",
+      estimatedHours: 16,
+      priority: 2,
+      dependencies: ["task-3"],
+      ambiguityFlags: []
+    });
+  }
+
+  /* ---- IMPLICIT DEPENDENCY ---- */
+  if (text.includes("payment")) {
+    tasks.push({
+      id: "task-5",
+      title: "Integrate Payment Gateway",
+      description: "Integrate Stripe/Razorpay",
+      category: "integration",
+      estimatedHours: 24,
+      priority: 1,
+      dependencies: ["task-2", "task-4"],
+      ambiguityFlags: ["payment provider not specified"]
+    });
+  }
+
+  if (tasks.length === 0) {
+    warnings.push("No actionable tasks could be inferred.");
+  }
+
+  /* ---- FEASIBILITY CALCULATOR ---- */
+  const totalHours = tasks.reduce((sum, t) => sum + t.estimatedHours, 0);
+  const { teamSize = 1, hoursPerDay = 6, deadlineWeeks = 2 } = constraints;
+
+  const availableHours = teamSize * hoursPerDay * deadlineWeeks * 5;
+  let feasibilityScore = totalHours
+    ? Math.min(1, availableHours / totalHours)
+    : 1;
+
+  feasibilityScore = Number(feasibilityScore.toFixed(2));
+
+  if (feasibilityScore < 0.75) {
+    warnings.push("Timeline is aggressive for the given scope.");
+  }
+
+  return {
+    tasks,
+    conflicts,
+    feasibilityScore,
+    warnings
+  };
 };
 
-// Logic Challenge: Circular Dependency Detection (Graph Logic)
+/* ---- VALIDATE TASKS (GRAPH LOGIC) ---- */
 const validateTasks = (tasks) => {
-    const issues = [];
-    const graph = new Map();
-    const taskIds = new Set(tasks.map(t => t.id));
+  const issues = [];
+  const graph = new Map();
+  const taskIds = new Set(tasks.map((t) => t.id));
 
-    tasks.forEach(task => graph.set(task.id, task.dependencies || []));
+  tasks.forEach((t) => graph.set(t.id, t.dependencies || []));
 
-    const visiting = new Set();
-    const visited = new Set();
-    const recursionStack = new Set();
+  const visited = new Set();
+  const stack = new Set();
 
-    const hasCycleUtil = (taskId) => {
-        visiting.add(taskId);
-        recursionStack.add(taskId);
+  const dfs = (taskId) => {
+    if (stack.has(taskId)) return true;
+    if (visited.has(taskId)) return false;
 
-        const dependencies = graph.get(taskId) || [];
-        for (const depId of dependencies) {
-            if (!taskIds.has(depId)) {
-                issues.push({ type: "missing_dependency", description: `Task '${taskId}' depends on a non-existent task '${depId}'.` });
-                continue;
-            }
-            if (recursionStack.has(depId)) return depId; // Cycle detected
-            if (!visited.has(depId)) {
-                const cycleNode = hasCycleUtil(depId);
-                if (cycleNode) return cycleNode;
-            }
-        }
-        
-        recursionStack.delete(taskId);
-        visited.add(taskId);
-        return null;
-    };
+    visited.add(taskId);
+    stack.add(taskId);
 
-    for (const taskId of graph.keys()) {
-        if (!visited.has(taskId)) {
-            const cycleNode = hasCycleUtil(taskId);
-            if (cycleNode) {
-                issues.push({ type: "circular_dependency", description: `Circular dependency involving task '${cycleNode}'.`, suggestion: "Review the dependency graph." });
-                break; 
-            }
-        }
+    for (const dep of graph.get(taskId) || []) {
+      if (!taskIds.has(dep)) {
+        issues.push({
+          type: "missing_dependency",
+          description: `Task '${taskId}' depends on missing task '${dep}'`
+        });
+        continue;
+      }
+      if (dfs(dep)) return true;
     }
 
-    return { isValid: issues.length === 0, issues };
+    stack.delete(taskId);
+    return false;
+  };
+
+  for (const id of graph.keys()) {
+    if (dfs(id)) {
+      issues.push({
+        type: "circular_dependency",
+        description: "Circular dependency detected",
+        suggestion: "Review dependency ordering"
+      });
+      break;
+    }
+  }
+
+  return {
+    isValid: issues.length === 0,
+    issues
+  };
 };
 
-// Logic Challenge: Ambiguity Scoring
+/* ---- CLARIFY AMBIGUITY ---- */
 const generateClarifications = (description) => {
-    const questions = [];
-    const ambiguityMap = {
-        "pop": "What are the key design elements to make the project 'pop'?",
-        "love it": "What are the top 3 key features that will make users 'love it'?",
-        "fast": "What are the acceptable load times for key pages?",
-        "work well": "Can you define specific performance metrics for 'work well'?",
-        "premium": "Could you provide examples of websites that have the 'premium' look?",
-        "simple": "What features should be considered out of scope to keep it 'simple'?"
-    };
+  const text = normalize(description);
+  const questions = [];
 
-    for (const term in ambiguityMap) {
-        if (new RegExp(`\\b${term}\\b`, 'i').test(description)) {
-            questions.push({ term, question: ambiguityMap[term] });
-        }
+  const ambiguityRules = {
+    premium: "Can you share examples of 'premium' design references?",
+    simple: "Which features should be excluded to keep it simple?",
+    fast: "What is the acceptable load time?",
+    "work well": "What specific success metrics define 'work well'?"
+  };
+
+  Object.keys(ambiguityRules).forEach((key) => {
+    if (text.includes(key)) {
+      questions.push({
+        term: key,
+        question: ambiguityRules[key]
+      });
     }
+  });
 
-    const words = description.split(/\s+/).length;
-    let ambiguityScore = words > 0 ? (questions.length * 5) / words : 0;
+  const ambiguityScore = Math.min(1, (questions.length * 0.15)).toFixed(2);
 
-    return { questions, overallAmbiguity: Math.min(1.0, ambiguityScore).toFixed(2) };
+  return {
+    questions,
+    ambiguityScore: Number(ambiguityScore)
+  };
 };
 
-// --- 3. API ROUTES ---
+/* ---------------- API ROUTES ---------------- */
 
-// Health check and DB test
-app.get('/', async (req, res) => {
-    try {
-        await pool.query('SELECT 1');
-        res.send('API is running and database is connected.');
-    } catch (error) {
-        res.status(500).send('Database connection failed.');
-    }
+app.get("/", async (_, res) => {
+  try {
+    await pool.query("SELECT 1");
+    res.send("API running & DB connected");
+  } catch {
+    res.status(500).send("DB connection failed");
+  }
 });
 
-// POST /api/decompose
-app.post('/api/decompose', (req, res) => {
-    const { description, constraints } = req.body;
-    if (!description) return res.status(400).json({ error: 'Description is required.' });
-    res.json(decomposeProject(description, constraints || {}));
+app.post("/api/decompose", (req, res) => {
+  const { description, constraints } = req.body;
+  if (!description) {
+    return res.status(400).json({ error: "Description is required" });
+  }
+  res.json(decomposeProject(description, constraints || {}));
 });
 
-// POST /api/validate
-app.post('/api/validate', (req, res) => {
-    const { tasks } = req.body;
-    if (!tasks || !Array.isArray(tasks)) return res.status(400).json({ error: 'Tasks array required.' });
-    res.json(validateTasks(tasks));
+app.post("/api/validate", (req, res) => {
+  const { tasks } = req.body;
+  if (!Array.isArray(tasks)) {
+    return res.status(400).json({ error: "Tasks array required" });
+  }
+  res.json(validateTasks(tasks));
 });
 
-// POST /api/clarify
-app.post('/api/clarify', (req, res) => {
-    const { description } = req.body;
-    if (!description) return res.status(400).json({ error: 'Description is required.' });
-    res.json(generateClarifications(description));
+app.post("/api/clarify", (req, res) => {
+  const { description } = req.body;
+  if (!description) {
+    return res.status(400).json({ error: "Description is required" });
+  }
+  res.json(generateClarifications(description));
 });
 
-// --- 4. START SERVER ---
-app.listen(PORT, () => console.log(`Server is running on port ${PORT}`));
+/* ---------------- START SERVER ---------------- */
+app.listen(PORT, () =>
+  console.log(`🚀 Server running on port ${PORT}`)
+);
